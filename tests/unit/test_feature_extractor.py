@@ -255,6 +255,41 @@ def test_calc_diff_features(candidate_pairs):
     )
 
 
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_rank_features_raw_gaps_and_rounded_ties(dtype):
+    # The first two scores in group 1 tie only after rounding. Group 2 has two equal maxima.
+    df = pd.DataFrame(
+        {"uid": [1, 2, 1, 2, 1, 2], "score": np.array([0.499996, 0.9, 0.500004, 0.8, 0.25, 0.9], dtype=dtype)},
+        index=[42, 4, 17, 3, 29, 1],
+    )
+    fe = PandasFeatureExtractor()
+    ranks = calc_rank_features(df, funcs=fe.rank_features, score_columns=["score"])
+    diffs = calc_diff_features(df, funcs=fe.diff_features, score_columns=["score"])
+
+    assert ranks.index.equals(df.index)
+    assert diffs.index.equals(df.index)
+    assert ranks["score_rank"].tolist() == [1, 1, 2, 3, 3, 2]
+    gap = df["score"].iloc[2] - df["score"].iloc[0]
+    np.testing.assert_array_equal(ranks["score_top2_dist"], np.array([gap, 0, gap, 0, gap, 0], dtype="float32"))
+    np.testing.assert_allclose(diffs["score_diff_to_next"], [-1, -1, 0, 0.1, 0.25, 0], atol=1e-7)
+    np.testing.assert_allclose(diffs["score_diff_to_prev"], [0, 0, 0.25, -1, -1, 0.1], atol=1e-7)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_rank_features_missing_scores_and_signed_zero(dtype):
+    df = pd.DataFrame(
+        {
+            "uid": [0, 1, 1, 1, 2, 2, 3, 3, 4, 4],
+            "score": np.array([0.3, 0.75, np.nan, 0.5, np.nan, np.nan, 0.5, np.nan, -0.0, 0.0], dtype=dtype),
+        }
+    )
+    fe = PandasFeatureExtractor()
+    ranks = calc_rank_features(df, funcs=fe.rank_features, score_columns=["score"])
+    assert ranks["score_top2_dist"].tolist() == [0, 0.25, 0.25, 0.25, -1, -1, -1, -1, 0, 0]
+    assert ranks["score_ptp"].tolist() == [0, -1, -1, -1, -1, -1, -1, -1, 0, 0]
+    assert not np.signbit(ranks["score_top2_dist"].iloc[-1])
+
+
 def test_calc_lef_features(candidate_pairs):
     res = calc_lef_features(candidate_pairs, name1="name", name2="gt_name", business_type=True, detailed_match=True)
 

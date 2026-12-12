@@ -31,14 +31,32 @@ import pandas as pd
 RANK_FEATURES_PRECISION = 5
 
 
+def _can_vectorize(df, c, uid_col):
+    # GroupBy.apply drops missing UIDs before fillna. Keep that alignment and
+    # the original reduction semantics for nonstandard score dtypes.
+    return df[c].dtype in (np.dtype("float32"), np.dtype("float64")) and not df[uid_col].hasnans
+
+
 def rank(df, c, uid_col):
-    return group_by_uid(df, c, uid_col).apply(
-        lambda x: x.round(RANK_FEATURES_PRECISION).rank(ascending=False, method="first")
-    )
+    if not _can_vectorize(df, c, uid_col):
+        return group_by_uid(df, c, uid_col).apply(
+            lambda x: x.round(RANK_FEATURES_PRECISION).rank(ascending=False, method="first")
+        )
+    scores = df[c].round(RANK_FEATURES_PRECISION)
+    return scores.groupby(df[uid_col]).rank(ascending=False, method="first")
 
 
 def top2_dist(df, c, uid_col):
-    return group_by_uid(df, c, uid_col).transform(lambda x: ptp(x.nlargest(2)))
+    if not _can_vectorize(df, c, uid_col):
+        return group_by_uid(df, c, uid_col).transform(lambda x: ptp(x.nlargest(2)))
+    # Use raw scores. When maxima tie, the second value must be another maximum.
+    scores = df[c]
+    groups = group_by_uid(df, c, uid_col)
+    best = groups.transform("max")
+    second = scores.where(groups.rank(ascending=False, method="first") == 2).groupby(df[uid_col]).transform("max")
+    # A singleton has zero range. A longer group with only one valid score includes a NaN.
+    gap = best - second.where(groups.transform("size") != 1, best)
+    return gap.abs()
 
 
 def dist_to_max(df, c, uid_col):
@@ -50,15 +68,26 @@ def dist_to_min(df, c, uid_col):
 
 
 def feat_ptp(df, c, uid_col):
-    return group_by_uid(df, c, uid_col).transform(ptp)
+    if not _can_vectorize(df, c, uid_col):
+        return group_by_uid(df, c, uid_col).transform(ptp)
+    groups = group_by_uid(df, c, uid_col)
+    spread = groups.transform("max") - groups.transform("min")
+    # np.ptp propagates missing scores, whereas grouped min and max skip them.
+    return spread.where(groups.transform("count") == groups.transform("size"))
 
 
 def diff_to_next(df, c, uid_col):
-    return group_by_uid(df, c, uid_col).apply(lambda x: x.round(RANK_FEATURES_PRECISION).diff(1).abs())
+    if not _can_vectorize(df, c, uid_col):
+        return group_by_uid(df, c, uid_col).apply(lambda x: x.round(RANK_FEATURES_PRECISION).diff(1).abs())
+    scores = df[c].round(RANK_FEATURES_PRECISION)
+    return scores.groupby(df[uid_col]).diff(1).abs()
 
 
 def diff_to_prev(df, c, uid_col):
-    return group_by_uid(df, c, uid_col).apply(lambda x: x.round(RANK_FEATURES_PRECISION).diff(-1))
+    if not _can_vectorize(df, c, uid_col):
+        return group_by_uid(df, c, uid_col).apply(lambda x: x.round(RANK_FEATURES_PRECISION).diff(-1))
+    scores = df[c].round(RANK_FEATURES_PRECISION)
+    return scores.groupby(df[uid_col]).diff(-1)
 
 
 def calc_rank_features(
