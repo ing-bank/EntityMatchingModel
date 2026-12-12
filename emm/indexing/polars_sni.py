@@ -72,28 +72,33 @@ class PolarsSortedNeighbourhoodIndexer(TransformerMixin, SNBaseIndexer):
 
             all_names = sorted(set(gt_names) | set(query_names))
             self.mapping = {name: rank for rank, name in enumerate(all_names)}
-            gt_ranks = [self.mapping[name] for name in gt_names]
-            query_ranks = [self.mapping[name] for name in query_names]
+            gt_ranks = np.asarray([self.mapping[name] for name in gt_names], dtype=np.int64)
+            query_ranks = np.asarray([self.mapping[name] for name in query_names], dtype=np.int64)
 
             timer.label("other")
-            half_window = self.window_length // 2
-            rows: list[tuple[int, int, int, np.float32]] = []
-            for uid, query_rank in enumerate(query_ranks):
-                for gt_uid, gt_rank in enumerate(gt_ranks):
-                    rank = gt_rank - query_rank
-                    if abs(rank) <= half_window:
-                        score = self._score_formula(abs(rank), self.window_length)
-                        rows.append((uid, gt_uid, rank, score))
+            # offsets[r] counts reference rows with rank < r, including when rank r
+            # occurs only in the query batch. Stable sorting preserves gt_uid order for ties.
+            n_keys = len(all_names)
+            order = np.argsort(gt_ranks, kind="stable")
+            offsets = np.empty(n_keys + 1, dtype=np.int64)
+            offsets[0] = 0
+            np.cumsum(np.bincount(gt_ranks, minlength=n_keys), out=offsets[1:])
 
-            rows.sort(key=lambda row: (row[0], row[2], row[1]))
-            result = pl.DataFrame(
-                {
-                    "uid": pl.Series([row[0] for row in rows], dtype=pl.Int64),
-                    "gt_uid": pl.Series([row[1] for row in rows], dtype=pl.Int64),
-                    "rank": pl.Series([row[2] for row in rows], dtype=pl.Int64),
-                    "score": pl.Series([row[3] for row in rows], dtype=pl.Float32),
-                }
-            )
+            # A window shrunk below one during training must emit no pairs.
+            half_window = max(-1, min(self.window_length // 2, n_keys))
+            starts = offsets[np.maximum(query_ranks - half_window, 0)]
+            ends = offsets[np.minimum(query_ranks + half_window + 1, n_keys)]
+            counts = np.maximum(ends - starts, 0)
+
+            # Each query contributes order[starts[i]:ends[i]]. Within its output
+            # block, position j selects reference position starts[i] + j - output_starts[i].
+            uid = np.repeat(np.arange(len(query_names), dtype=np.int64), counts)
+            output_starts = counts.cumsum() - counts
+            shifts = starts - output_starts
+            gt_uid = order[np.arange(len(uid), dtype=np.int64) + shifts[uid]].astype(np.int64, copy=False)
+            ranks = gt_ranks[gt_uid] - query_ranks[uid]
+            scores = self._score_formula(np.abs(ranks), self.window_length)
+            result = pl.DataFrame({"uid": uid, "gt_uid": gt_uid, "rank": ranks, "score": scores})
             timer.log_param("n", X.height)
         return result
 
@@ -121,7 +126,9 @@ class PolarsSortedNeighbourhoodIndexer(TransformerMixin, SNBaseIndexer):
     def _score_formula(sni_distance: Any, window_length: int) -> Any:
         half_window = window_length // 2
         if isinstance(sni_distance, (list, tuple, np.ndarray)):
-            return ((half_window + 1 - np.asarray(sni_distance)) / (half_window + 1)).astype(np.float32)
+            # Let NumPy infer the scale's dtype even for windows wider than Int64.
+            scale = np.asarray(half_window + 1)
+            return ((scale - np.asarray(sni_distance)) / scale).astype(np.float32)
         return np.float32((half_window + 1 - sni_distance) / (half_window + 1))
 
     def column_prefix(self) -> str:
