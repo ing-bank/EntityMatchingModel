@@ -90,6 +90,59 @@ def test_polars_sni_and_calc_score():
         np.testing.assert_allclose(scores["score"].to_numpy(), candidates["score"].to_numpy())
 
 
+@pytest.mark.parametrize("window_length", [1, 3, 5, 101, 2**65 + 1])
+@pytest.mark.parametrize(
+    ("reference", "queries"),
+    [
+        (["d", "a", "D", None, "a", "é"], ["b", "c", "a", "b", "", "é"]),
+        (["a", "d"], ["b", "c"]),
+        (["A", "a", "a"], ["a", "A"]),
+        ([], ["x"]),
+        (["x"], []),
+        ([], []),
+    ],
+)
+def test_polars_sni_matches_all_pairs(reference, queries, window_length):
+    def frame(names):
+        return pl.DataFrame({"name": names}, schema={"name": pl.String})
+
+    indexer = PolarsSortedNeighbourhoodIndexer("name", window_length=window_length, mapping_func=str.casefold)
+    result = indexer.fit(frame(reference)).transform(frame(queries))
+
+    # Independent oracle over the distinct keys in the entire batch.
+    gt = [(name or "").casefold() for name in reference]
+    batch = [name.casefold() for name in queries]
+    mapping = {name: rank for rank, name in enumerate(sorted(set(gt + batch)))}
+    half = window_length // 2
+    expected = []
+    for uid, query in enumerate(batch):
+        for gt_uid, name in enumerate(gt):
+            rank = mapping[name] - mapping[query]
+            if abs(rank) <= half:
+                expected.append((uid, gt_uid, rank, float(np.float32((half + 1 - abs(rank)) / (half + 1)))))
+    expected.sort(key=lambda row: (row[0], row[2], row[1]))
+
+    assert indexer.mapping == mapping
+    assert result.columns == ["uid", "gt_uid", "rank", "score"]
+    assert result.dtypes == [pl.Int64, pl.Int64, pl.Int64, pl.Float32]
+    assert result.rows() == expected
+
+
+def test_polars_sni_rebuilds_batch_ranks_and_respects_window_changes():
+    indexer = PolarsSortedNeighbourhoodIndexer("name", window_length=3).fit(pl.DataFrame({"name": ["d", "a"]}))
+    query = pl.DataFrame({"name": ["b"]})
+    assert indexer.transform(pl.DataFrame({"name": ["b", "c"]})).rows() == [(0, 1, -1, 0.5), (1, 0, 1, 0.5)]
+    assert indexer.transform(query).rows() == [(0, 1, -1, 0.5), (0, 0, 1, 0.5)]
+    assert indexer.calc_score(pl.Series(["a"]), pl.Series(["d"]))["rank"].item() == 2
+    with pytest.raises(ValueError, match="names not found"):
+        indexer.calc_score(pl.Series(["b"]), pl.Series(["c"]))
+
+    indexer.decrease_window_by_one_step()
+    assert indexer.transform(query).is_empty()
+    indexer.decrease_window_by_one_step()
+    assert indexer.transform(pl.DataFrame({"name": ["a"]})).is_empty()
+
+
 def test_polars_sni_mapping_func_and_invalid_window():
     with pytest.raises(ValueError, match="SNI window should be odd integer"):
         PolarsSortedNeighbourhoodIndexer("name", window_length=4)
