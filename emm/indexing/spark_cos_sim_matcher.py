@@ -35,7 +35,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 from pyspark.sql.types import ArrayType, FloatType, LongType, StringType, StructField, StructType
-from sparse_dot_topn import awesome_cossim_topn
+from sparse_dot_topn import sp_matmul_topn
 
 from emm.helper.blocking_functions import _parse_blocking_func
 from emm.helper.spark_custom_reader_writer import SparkReadable, SparkWriteable
@@ -293,7 +293,9 @@ def add_blocking_col(
 
 
 def match_one(features, ground_truth_features, ground_truth_indices, num_candidates=10, lower_bound=0.5):
-    matched_rows = awesome_cossim_topn(as_matrix(features, False), ground_truth_features, num_candidates, lower_bound)
+    matched_rows = sp_matmul_topn(
+        as_matrix(features, False), ground_truth_features, top_n=num_candidates, threshold=lower_bound, sort=True
+    )
     return get_candidate_list(ground_truth_indices, zip(matched_rows.indices, matched_rows.data))
 
 
@@ -304,9 +306,13 @@ def get_n_top_matches(gt_features_csr_bc, gt_indices_bc, nm_features_csr, ntop, 
     if gt_features_csr_bc is None:
         return [None] * nm_features_csr.shape[0]
     try:
-        # We tried quickly to set use_threads=True, n_jobs=8, but not execution time difference
-        results = awesome_cossim_topn(
-            nm_features_csr, gt_features_csr_bc, ntop, cos_sim_lower_bound, n_jobs=n_threads, use_threads=n_threads > 1
+        results = sp_matmul_topn(
+            nm_features_csr,
+            gt_features_csr_bc,
+            top_n=ntop,
+            threshold=cos_sim_lower_bound,
+            n_threads=n_threads,
+            sort=True,
         )
         candidate = [
             get_candidate_list(gt_indices_bc, zip(row.indices, row.data)) if len(row.data) > 0 else None

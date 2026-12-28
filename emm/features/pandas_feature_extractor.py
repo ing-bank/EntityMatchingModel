@@ -24,13 +24,21 @@ from typing import Callable
 
 import pandas as pd
 from rapidfuzz import fuzz
-from rapidfuzz.distance import Jaro, Levenshtein
+from rapidfuzz.utils import default_process
 from sklearn.base import TransformerMixin
 
 from emm.features.base_feature_extractor import BaseFeatureExtractor
 from emm.features.features_extra import calc_extra_features
 from emm.features.features_lef import calc_lef_features
-from emm.features.features_name import abbr_match, abs_len_diff, calc_name_features, len_ratio, name_cut
+from emm.features.features_name import (
+    abbr_match,
+    abs_len_diff,
+    calc_name_features,
+    jaro_similarity,
+    len_ratio,
+    levenshtein_distance,
+    name_cut,
+)
 from emm.features.features_rank import (
     calc_diff_features,
     calc_rank_features,
@@ -92,14 +100,14 @@ class PandasFeatureExtractor(TransformerMixin, BaseFeatureExtractor):
             "abbr_match": (abbr_match, "int8"),
             "abs_len_diff": (abs_len_diff, "int8"),
             "len_ratio": (len_ratio, "float32"),
-            "token_sort_ratio": (fuzz.token_sort_ratio, "int8"),
-            "token_set_ratio": (fuzz.token_set_ratio, "int8"),
-            "partial_ratio": (fuzz.partial_ratio, "int8"),
-            "w_ratio": (fuzz.WRatio, "int8"),
-            "ratio": (fuzz.ratio, "int8"),
+            "token_sort_ratio": (partial(fuzz.token_sort_ratio, processor=default_process), "int8"),
+            "token_set_ratio": (partial(fuzz.token_set_ratio, processor=default_process), "int8"),
+            "partial_ratio": (partial(fuzz.partial_ratio, processor=default_process), "int8"),
+            "w_ratio": (partial(fuzz.WRatio, processor=default_process), "int8"),
+            "ratio": (partial(fuzz.ratio, processor=default_process), "int8"),
             "name_cut": (name_cut, "int8"),
-            "norm_ed": (Levenshtein.distance, "int8"),
-            "norm_jaro": (Jaro.similarity, "float32"),
+            "norm_ed": (levenshtein_distance, "int8"),
+            "norm_jaro": (jaro_similarity, "float32"),
         }
         self.rank_features = {
             "rank": rank,

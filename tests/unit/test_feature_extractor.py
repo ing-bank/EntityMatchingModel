@@ -19,6 +19,7 @@
 
 import re
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -138,6 +139,12 @@ NAME_FEATURE_CASES = [
     ("ratio", "abc", "abc", 100),
     ("ratio", "abc", "xyz", 0),
     ("ratio", "abc", "axbc", 85),  # 86 with fuzzywuzzy
+    # Keep RapidFuzz 2's implicit preprocessing behavior with RapidFuzz 3.
+    ("token_sort_ratio", "New-York", "new york", 100),
+    ("token_set_ratio", "New-York", "new york", 100),
+    ("partial_ratio", "New-York", "new york", 100),
+    ("w_ratio", "New-York", "new york", 100),
+    ("ratio", "New-York", "new york", 100),
     ("token_sort_ratio", "abc bcd abc", "bcd abc abc", 100),
     ("token_set_ratio", "abc bcd abc", "abc abc xyz", 60),
     ("partial_ratio", "abc bcd abc", "abc abc xyz", 77),  # 64 with fuzzywuzzy
@@ -315,6 +322,16 @@ def test_calc_features(candidate_pairs):
     )
     res2 = c2.transform(candidate_pairs)
     assert len(res2.columns) == 20 + 1 * len(score_columns)
+
+
+def test_feature_extractor_serialization(tmp_path, candidate_pairs):
+    extractor = PandasFeatureExtractor(name1_col="name", name2_col="gt_name", score_columns=["score"])
+    expected = extractor.transform(candidate_pairs)
+    path = tmp_path / "features.joblib"
+    joblib.dump(extractor, path)
+    restored = joblib.load(path)
+
+    pd.testing.assert_frame_equal(restored.transform(candidate_pairs), expected)
 
 
 def test_calc_features_with_lef_match(candidate_pairs):
