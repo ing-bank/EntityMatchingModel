@@ -19,6 +19,7 @@
 
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 from sklearn.preprocessing import normalize
 
 from emm.helper import spark_installed
@@ -28,8 +29,17 @@ if spark_installed:
     import pyspark.sql.functions as F
     from pyspark.ml.linalg import SparseVector
 
-    from emm.indexing.spark_cos_sim_matcher import SparkCosSimMatcher
+    from emm.indexing.spark_cos_sim_matcher import SparkCosSimMatcher, get_n_top_matches
     from emm.pipeline.spark_entity_matching import SparkEntityMatching
+
+
+@pytest.mark.skipif(not spark_installed, reason="spark not found")
+def test_get_n_top_matches_with_sparse_dot_topn():
+    features = csr_matrix([[1, 0], [0, 1]], dtype=np.float32)
+
+    candidates = get_n_top_matches(features, np.array([10, 20]), features, 1, 0.5, n_threads=2)
+
+    assert candidates == [[(1.0, 10)], [(1.0, 20)]]
 
 
 @pytest.mark.skipif(not spark_installed, reason="spark not found")
