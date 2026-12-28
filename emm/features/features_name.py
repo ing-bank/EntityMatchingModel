@@ -24,6 +24,7 @@ from typing import Callable, Match
 
 import numpy as np
 import pandas as pd
+from rapidfuzz.distance import Jaro, Levenshtein
 
 # NOT_FULL_UPPER: at least there lower case chars exist
 NOT_FULL_UPPER = re.compile(r".*[a-z].*[a-z].*[a-z].*", re.UNICODE)
@@ -128,6 +129,14 @@ def len_ratio(name1: str, name2: str) -> float:
 def name_cut(name1: str, name2: str) -> bool:
     """Tests if one name is a prefix of other"""
     return name1.startswith(name2) or name2.startswith(name1)
+
+
+def levenshtein_distance(name1: str, name2: str) -> int:
+    return Levenshtein.distance(name1, name2)
+
+
+def jaro_similarity(name1: str, name2: str) -> float:
+    return Jaro.similarity(name1, name2)
 
 
 def calc_name_features(

@@ -23,7 +23,7 @@ dependencies = [
   "scikit-learn<1.6.0",
   "pandas>=1.1.0,!=1.5.0",
   "jinja2", # for pandas https://pandas.pydata.org/docs/getting_started/install.html#visualization
-  "rapidfuzz<3.0.0",
+  "rapidfuzz>=3.0.0,<4.0.0",
   "regex",
   "urllib3",
   "recordlinkage",

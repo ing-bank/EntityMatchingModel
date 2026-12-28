@@ -20,18 +20,26 @@
 from __future__ import annotations
 
 import re
+from functools import partial
 from typing import Callable
 
 import numpy as np
 import polars as pl
 from rapidfuzz import fuzz
-from rapidfuzz.distance import Jaro, Levenshtein
+from rapidfuzz.utils import default_process
 from sklearn.base import TransformerMixin
 from sklearn.feature_extraction.text import CountVectorizer
 
 from emm.features.base_feature_extractor import BaseFeatureExtractor
 from emm.features.features_lef import extract_lef, matching_legal_terms
-from emm.features.features_name import abbr_match, abs_len_diff, len_ratio, name_cut
+from emm.features.features_name import (
+    abbr_match,
+    abs_len_diff,
+    jaro_similarity,
+    len_ratio,
+    levenshtein_distance,
+    name_cut,
+)
 from emm.features.features_rank import RANK_FEATURES_PRECISION
 from emm.features.features_vocabulary import Vocabulary
 from emm.loggers import Timer
@@ -128,14 +136,14 @@ class PolarsFeatureExtractor(TransformerMixin, BaseFeatureExtractor):
             "abbr_match": (abbr_match, "int8"),
             "abs_len_diff": (abs_len_diff, "int8"),
             "len_ratio": (len_ratio, "float32"),
-            "token_sort_ratio": (fuzz.token_sort_ratio, "int8"),
-            "token_set_ratio": (fuzz.token_set_ratio, "int8"),
-            "partial_ratio": (fuzz.partial_ratio, "int8"),
-            "w_ratio": (fuzz.WRatio, "int8"),
-            "ratio": (fuzz.ratio, "int8"),
+            "token_sort_ratio": (partial(fuzz.token_sort_ratio, processor=default_process), "int8"),
+            "token_set_ratio": (partial(fuzz.token_set_ratio, processor=default_process), "int8"),
+            "partial_ratio": (partial(fuzz.partial_ratio, processor=default_process), "int8"),
+            "w_ratio": (partial(fuzz.WRatio, processor=default_process), "int8"),
+            "ratio": (partial(fuzz.ratio, processor=default_process), "int8"),
             "name_cut": (name_cut, "int8"),
-            "norm_ed": (Levenshtein.distance, "int8"),
-            "norm_jaro": (Jaro.similarity, "float32"),
+            "norm_ed": (levenshtein_distance, "int8"),
+            "norm_jaro": (jaro_similarity, "float32"),
         }
         self._fitted = False
 
